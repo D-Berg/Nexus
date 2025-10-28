@@ -1,5 +1,5 @@
 .{
-    .name = .zplit,
+    .name = .nexus,
     .version = "0.0.1",
     .dependencies = .{
         .ghostty = .{
@@ -10,5 +10,5 @@
     },
     .minimum_zig_version = "0.15.2",
     .paths = .{""},
-    .fingerprint = 0xbce5f8605327187b,
+    .fingerprint = 0x2d7eaddd0d9bcc20,
 }
