@@ -1,0 +1,14 @@
+.{
+    .name = .zplit,
+    .version = "0.0.1",
+    .dependencies = .{
+        .ghostty = .{
+            .url = "git+https://github.com/ghostty-org/ghostty.git#db75502fec94de27e7491a39082bd69eac827490",
+            .hash = "ghostty-1.3.0-dev-5UdBC2GdYAMMhkDLuikBxpb8F3eeHqSsaOQT-Nxu09cw",
+            .lazy = true,
+        },
+    },
+    .minimum_zig_version = "0.15.2",
+    .paths = .{""},
+    .fingerprint = 0xbce5f8605327187b,
+}
