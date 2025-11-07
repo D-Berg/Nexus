@@ -31,13 +31,13 @@ pub fn build(b: *std.Build) void {
 
     if (b.args) |args| run_exe.addArgs(args);
 
-    if (b.lazyDependency("ghostty", .{
-        .target = target,
-        .optimize = optimize,
-    })) |dep| {
-        exe.root_module.addImport(
-            "ghostty-vt",
-            dep.module("ghostty-vt"),
-        );
-    }
+    // if (b.lazyDependency("ghostty", .{
+    //     .target = target,
+    //     .optimize = optimize,
+    // })) |dep| {
+    //     exe.root_module.addImport(
+    //         "ghostty-vt",
+    //         dep.module("ghostty-vt"),
+    //     );
+    // }
 }

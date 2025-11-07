@@ -3,6 +3,8 @@ const builtin = @import("builtin");
 const cli = @import("cli.zig");
 const server = @import("server.zig");
 
+const Io = std.Io;
+
 const assert = std.debug.assert;
 
 const Allocator = std.mem.Allocator;
@@ -11,7 +13,7 @@ var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
 
 pub const sock_path = "/tmp/nxs.sock";
 
-const ghostty_vt = @import("ghostty-vt");
+// const ghostty_vt = @import("ghostty-vt");
 
 pub fn main() !void {
     const gpa, const is_debug = gpa: {
@@ -25,6 +27,11 @@ pub fn main() !void {
         assert(check == .ok);
     };
 
+    var threaded: Io.Threaded = .init(gpa);
+    defer threaded.deinit();
+
+    const io = threaded.io();
+
     var args: std.process.ArgIterator = try .initWithAllocator(gpa);
     defer args.deinit();
 
@@ -32,7 +39,7 @@ pub fn main() !void {
         .launch_server => {
             if (std.posix.access(sock_path, 0)) {
                 std.debug.print("server exists, connecting\n", .{});
-                try connectToServer();
+                try connectToServer(io);
             } else |err| {
                 std.debug.print("failed to open socket file: {t}\n", .{err});
                 switch (try std.posix.fork()) {
@@ -43,7 +50,7 @@ pub fn main() !void {
 
                     else => |pid| {
                         std.debug.print("server is running on pid: {d}\n", .{pid});
-                        try connectToServer();
+                        try connectToServer(io);
                     },
                 }
             }
@@ -51,24 +58,22 @@ pub fn main() !void {
     }
 }
 
-fn connectToServer() !void {
+fn connectToServer(io: Io) !void {
     std.debug.print("client: connecting to server\n", .{});
 
-    std.Thread.sleep(1 * std.time.ns_per_s);
-    const sock = try std.posix.socket(std.posix.AF.UNIX, std.posix.SOCK.STREAM, 0);
+    try io.sleep(.fromSeconds(1), .real);
 
-    const stream = std.net.Stream{ .handle = sock };
-    defer stream.close();
-    var addr = try std.net.Address.initUnix("/tmp/nxs.sock");
+    var addr = try Io.net.UnixAddress.init(sock_path);
 
-    try std.posix.connect(sock, &addr.any, addr.getOsSockLen());
+    const stream = try addr.connect(io);
+    defer stream.close(io);
 
     var read_buf: [1024]u8 = undefined;
-    var stream_reader = stream.reader(&read_buf);
-    const in: *std.Io.Reader = stream_reader.interface();
+    var stream_reader = stream.reader(io, &read_buf);
+    const in: *std.Io.Reader = &stream_reader.interface;
 
     var write_buf: [1024]u8 = undefined;
-    var stream_writer = stream.writer(&write_buf);
+    var stream_writer = stream.writer(io, &write_buf);
     const out = &stream_writer.interface;
 
     try out.print("hello from client\n", .{});
@@ -78,7 +83,7 @@ fn connectToServer() !void {
         std.debug.print("client: {s}\n", .{resp});
     }
     var stdin_buf: [1024]u8 = undefined;
-    var stdin_reader = std.fs.File.stdin().reader(&stdin_buf);
+    var stdin_reader = std.fs.File.stdin().reader(io, &stdin_buf);
     const stdin = &stdin_reader.interface;
 
     var stdout_buf: [1024]u8 = undefined;

@@ -1,7 +1,11 @@
 const std = @import("std");
+const builtin = @import("builtin");
+const Io = std.Io;
 const root = @import("root");
 const c = @import("c");
 const sock_path = root.sock_path;
+
+const assert = std.debug.assert;
 
 pub fn shutdown(sig: c_int) callconv(.c) void {
     std.debug.print("recieved signal: {d}, shutting down...\n", .{sig});
@@ -9,11 +13,28 @@ pub fn shutdown(sig: c_int) callconv(.c) void {
     std.process.exit(0);
 }
 
-pub var log_file: std.fs.File = undefined;
+var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
+pub var log_file: std.Io.File = undefined;
 
 pub fn main() !void {
-    log_file = try std.fs.cwd().createFile("log_file.txt", .{ .truncate = false });
-    try log_file.seekFromEnd(0);
+    const gpa, const is_debug = gpa: {
+        break :gpa switch (builtin.mode) {
+            .Debug, .ReleaseSafe => .{ debug_allocator.allocator(), true },
+            .ReleaseFast, .ReleaseSmall => .{ std.heap.smp_allocator, false },
+        };
+    };
+    defer if (is_debug) {
+        const check = debug_allocator.deinit();
+        assert(check == .ok);
+    };
+
+    var threaded: Io.Threaded = .init(gpa);
+    defer threaded.deinit();
+
+    const io = threaded.io();
+
+    log_file = try Io.Dir.cwd().createFile(io, "log_file.txt", .{ .truncate = true });
+    // try log_file.seekFromEnd(0);
 
     // server should print only to log_file
     try std.posix.dup2(log_file.handle, std.posix.STDIN_FILENO);
