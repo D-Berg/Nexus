@@ -117,28 +117,48 @@ pub fn main() !void {
 
         log.debug("waiting to recieve from client", .{});
 
-        while (in.takeDelimiter('\n')) |maybe_line| {
-            if (maybe_line) |line| {
-                log.debug("server: recieved line: '{s}'", .{line});
-                // try ptw.writeAll(line);
-                // try ptw.flush();
+        var aw = std.Io.Writer.Allocating.init(gpa);
+        defer aw.deinit();
 
-                // var b: [1024]u8 = undefined;
-                // var data: [1][]u8 = .{b[0..]};
-                // const n = try ptr.readVec(&data);
+        while (in.take(@sizeOf(u32))) |len_bytes| {
+            const message_len: u32 = std.mem.bytesToValue(u32, len_bytes[0..]);
 
-                // const zsh_data = b[0..n];
-                // std.debug.print("server recieved from zsh: '{s}'\n", .{zsh_data});
+            log.debug("message is {d} bytes", .{message_len});
 
-                try out.print("you sent: {s}\n", .{line});
-                try out.flush();
-            } else {
-                log.debug("recieved null\n", .{});
-                break;
-            }
+            try in.streamExact(&aw.writer, message_len);
+
+            const message = aw.writer.buffered();
+
+            try out.print("you sent: {s}", .{message});
+            try out.flush();
+
+            aw.clearRetainingCapacity();
         } else |err| {
             log.err("read error ({t})", .{err});
             return err;
         }
+        // while (in.takeDelimiter('\n')) |maybe_line| {
+        //     if (maybe_line) |line| {
+        //         log.debug("server: recieved line: '{s}'", .{line});
+        //         // try ptw.writeAll(line);
+        //         // try ptw.flush();
+        //
+        //         // var b: [1024]u8 = undefined;
+        //         // var data: [1][]u8 = .{b[0..]};
+        //         // const n = try ptr.readVec(&data);
+        //
+        //         // const zsh_data = b[0..n];
+        //         // std.debug.print("server recieved from zsh: '{s}'\n", .{zsh_data});
+        //
+        //         try out.print("you sent: {s}\n", .{line});
+        //         try out.flush();
+        //     } else {
+        //         log.debug("recieved null\n", .{});
+        //         break;
+        //     }
+        // } else |err| {
+        //     log.err("read error ({t})", .{err});
+        //     return err;
+        // }
     }
 }

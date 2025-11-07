@@ -78,12 +78,12 @@ fn connectToServer(io: Io) !void {
     var stream_writer = stream.writer(io, &write_buf);
     const out = &stream_writer.interface;
 
-    try out.print("hello from client\n", .{});
-    try out.flush();
+    // try out.print("hello from client\n", .{});
+    // try out.flush();
 
-    if (try in.takeDelimiter('\n')) |resp| {
-        std.debug.print("client: {s}\n", .{resp});
-    }
+    // if (try in.takeDelimiter('\n')) |resp| {
+    //     std.debug.print("client: {s}\n", .{resp});
+    // }
     var stdin_buf: [1024]u8 = undefined;
     var stdin_reader = std.fs.File.stdin().reader(io, &stdin_buf);
     const stdin = &stdin_reader.interface;
@@ -92,12 +92,13 @@ fn connectToServer(io: Io) !void {
     var stdout_writer = std.fs.File.stdout().writer(&stdout_buf);
     const stdout = &stdout_writer.interface;
 
-    var f1 = io.async(readLoop, .{ stdin, out });
+    log.debug("spawning async function...", .{});
+    var f1 = io.async(readStdinToServer, .{ stdin, out });
     defer f1.cancel(io) catch |err| {
         log.err("f1 got canceled: {t}", .{err});
     };
 
-    var f2 = io.async(readLoop, .{ in, stdout });
+    var f2 = io.async(recieveServerToStdout, .{ in, stdout });
     defer f1.cancel(io) catch |err| {
         log.err("f2 got canceled: {t}", .{err});
     };
@@ -107,7 +108,30 @@ fn connectToServer(io: Io) !void {
 }
 
 // reads from stdin and writes to server
-fn readLoop(in: *std.Io.Reader, out: *std.Io.Writer) !void {
+fn readStdinToServer(in: *std.Io.Reader, out: *std.Io.Writer) !void {
+    log.debug("reading from stdin...", .{});
+    var buf: [8192]u8 = undefined;
+    var data: [1][]u8 = .{buf[0..]};
+    while (in.readVec(&data)) |n| {
+        log.debug("read {d} bytes from stdin", .{n});
+        if (n == 0) continue;
+
+        const message_len = std.mem.toBytes(@as(u32, @intCast(n)));
+        // log.debug("message_len = '{s}'", .{message_len[0..message_len.len]});
+        // log.debug("len = {d}", .{message_len.len});
+
+        for (message_len) |b| {
+            std.debug.print("{b} ", .{b});
+        }
+        std.debug.print("\n", .{});
+
+        try out.print("{s}{s}", .{ message_len[0..], buf[0..n] });
+        try out.flush();
+    } else |err| return err;
+}
+
+fn recieveServerToStdout(in: *std.Io.Reader, out: *std.Io.Writer) !void {
+    log.debug("waiting to recieve...", .{});
     while (in.stream(out, .unlimited)) |n| {
         _ = n;
         try out.flush();
