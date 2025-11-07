@@ -33,10 +33,26 @@ pub fn main() !void {
 
     const io = threaded.io();
 
-    var args: std.process.ArgIterator = try .initWithAllocator(gpa);
-    defer args.deinit();
+    const args = try std.process.argsAlloc(gpa);
+    defer std.process.argsFree(gpa, args);
 
-    switch (try cli.parse(&args)) {
+    var diag: cli.Diagnostics = .init(gpa);
+    defer diag.deinit();
+
+    const cmd = cli.parse(args, &diag) catch |err| {
+        var stderr_buf: [1024]u8 = undefined;
+        var stderr_w = std.fs.File.stderr().writer(&stderr_buf);
+        const stderr: *Io.Writer = &stderr_w.interface;
+
+        if (diag.err_messages.items.len > 0) {
+            for (diag.err_messages.items) |message| {
+                try stderr.print("error: {s}\n", .{message});
+            }
+        } else return err;
+        try stderr.flush();
+        try std.process.exit(1);
+    };
+    switch (cmd) {
         .launch_server => {
             if (std.posix.access(sock_path, 0)) {
                 std.debug.print("server exists, connecting\n", .{});
