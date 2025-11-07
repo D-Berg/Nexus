@@ -1,5 +1,6 @@
 const std = @import("std");
 const assert = std.debug.assert;
+const build_options = @import("build_options");
 
 const Error = error{
     FailedToParse,
@@ -7,6 +8,7 @@ const Error = error{
 
 pub const Command = union(enum) {
     launch_server,
+    version: []const u8,
 };
 
 const ArgIterator = struct {
@@ -32,12 +34,9 @@ pub fn parse(args: []const []const u8, diag: ?*Diagnostics) !Command {
     assert(it.skip());
 
     if (it.next()) |cmd_str| {
-        if (std.meta.stringToEnum(std.meta.FieldEnum(Command), cmd_str)) |cmd| switch (cmd) {
-            .launch_server => {
-                // TODO: not a valid cmd arg
-            },
-        };
-
+        if (std.mem.eql(u8, cmd_str, "version")) {
+            return .{ .version = build_options.version };
+        }
         if (diag) |d| d.print("Unknown argument '{s}'", .{cmd_str}) catch {};
         return error.FailedToParse;
     }

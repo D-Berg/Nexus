@@ -8,7 +8,7 @@
             .lazy = true,
         },
     },
-    .minimum_zig_version = "0.15.2",
+    .minimum_zig_version = "0.16.0-dev.1484+d0ba6642b",
     .paths = .{""},
     .fingerprint = 0x2d7eaddd0d9bcc20,
 }

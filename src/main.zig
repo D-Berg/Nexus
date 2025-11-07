@@ -2,7 +2,6 @@ const std = @import("std");
 const builtin = @import("builtin");
 const cli = @import("cli.zig");
 const server = @import("server.zig");
-const common = @import("common.zig");
 const log = std.log.scoped(.client);
 
 const Io = std.Io;
@@ -12,7 +11,6 @@ const assert = std.debug.assert;
 const Allocator = std.mem.Allocator;
 
 var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
-const sock_path = common.sock_path;
 
 // const ghostty_vt = @import("ghostty-vt");
 
@@ -53,12 +51,29 @@ pub fn main() !void {
         try std.process.exit(1);
     };
     switch (cmd) {
+        .version => |version| {
+            var stdout_buf: [64]u8 = undefined;
+            var stdout_w = std.fs.File.stdout().writer(&stdout_buf);
+            const stdout: *Io.Writer = &stdout_w.interface;
+
+            try stdout.print("{s}\n", .{version});
+            try stdout.flush();
+        },
         .launch_server => {
-            if (std.posix.access(sock_path, 0)) {
+            const uid = std.posix.getuid();
+            var sock_path_buf: [std.posix.PATH_MAX]u8 = undefined;
+            const sock_path = try std.fmt.bufPrint(&sock_path_buf, "/tmp/nxs-{d}/default", .{uid});
+            try Io.Dir.cwd().makePath(io, sock_path[0..std.mem.findScalarLast(u8, sock_path, '/').?]);
+
+            if (Io.Dir.cwd().access(io, sock_path, .{
+                .execute = false,
+                .read = false,
+                .write = false,
+                .follow_symlinks = false,
+            })) {
                 std.debug.print("server exists, connecting\n", .{});
-                try connectToServer(io);
-            } else |err| {
-                std.debug.print("failed to open socket file: {t}\n", .{err});
+                try connectToServer(io, sock_path);
+            } else |_| {
                 switch (try std.posix.fork()) {
                     0 => {
                         _ = try std.posix.setsid();
@@ -67,7 +82,7 @@ pub fn main() !void {
 
                     else => |pid| {
                         std.debug.print("server is running on pid: {d}\n", .{pid});
-                        try connectToServer(io);
+                        try connectToServer(io, sock_path);
                     },
                 }
             }
@@ -75,81 +90,35 @@ pub fn main() !void {
     }
 }
 
-fn connectToServer(io: Io) !void {
+fn connectToServer(io: Io, sock_path: []const u8) !void {
     std.debug.print("client: connecting to server\n", .{});
 
-    try io.sleep(.fromSeconds(1), .real);
-
     var addr = try Io.net.UnixAddress.init(sock_path);
+    const stream = get_steam: {
+        const max_retries = 3;
+        var retries: usize = 0;
 
-    const stream = try addr.connect(io);
+        var last_err: anyerror = error.Unknown;
+        while (retries < max_retries) {
+            if (addr.connect(io)) |stream| {
+                break :get_steam stream;
+            } else |err| {
+                last_err = err;
+                try io.sleep(.fromMilliseconds(500), .real);
+            }
+            retries += 1;
+        }
+
+        return last_err;
+    };
     defer stream.close(io);
 
     log.debug("successfully connected", .{});
-    var read_buf: [1024]u8 = undefined;
-    var stream_reader = stream.reader(io, &read_buf);
-    const in: *std.Io.Reader = &stream_reader.interface;
 
     var write_buf: [1024]u8 = undefined;
     var stream_writer = stream.writer(io, &write_buf);
     const out = &stream_writer.interface;
 
-    // try out.print("hello from client\n", .{});
-    // try out.flush();
-
-    // if (try in.takeDelimiter('\n')) |resp| {
-    //     std.debug.print("client: {s}\n", .{resp});
-    // }
-    var stdin_buf: [1024]u8 = undefined;
-    var stdin_reader = std.fs.File.stdin().reader(io, &stdin_buf);
-    const stdin = &stdin_reader.interface;
-
-    var stdout_buf: [1024]u8 = undefined;
-    var stdout_writer = std.fs.File.stdout().writer(&stdout_buf);
-    const stdout = &stdout_writer.interface;
-
-    log.debug("spawning async function...", .{});
-    var f1 = io.async(readStdinToServer, .{ stdin, out });
-    defer f1.cancel(io) catch |err| {
-        log.err("f1 got canceled: {t}", .{err});
-    };
-
-    var f2 = io.async(recieveServerToStdout, .{ in, stdout });
-    defer f1.cancel(io) catch |err| {
-        log.err("f2 got canceled: {t}", .{err});
-    };
-
-    try f1.await(io);
-    try f2.await(io);
-}
-
-// reads from stdin and writes to server
-fn readStdinToServer(in: *std.Io.Reader, out: *std.Io.Writer) !void {
-    log.debug("reading from stdin...", .{});
-    var buf: [8192]u8 = undefined;
-    var data: [1][]u8 = .{buf[0..]};
-    while (in.readVec(&data)) |n| {
-        log.debug("read {d} bytes from stdin", .{n});
-        if (n == 0) continue;
-
-        const message_len = std.mem.toBytes(@as(u32, @intCast(n)));
-        // log.debug("message_len = '{s}'", .{message_len[0..message_len.len]});
-        // log.debug("len = {d}", .{message_len.len});
-
-        for (message_len) |b| {
-            std.debug.print("{b} ", .{b});
-        }
-        std.debug.print("\n", .{});
-
-        try out.print("{s}{s}", .{ message_len[0..], buf[0..n] });
-        try out.flush();
-    } else |err| return err;
-}
-
-fn recieveServerToStdout(in: *std.Io.Reader, out: *std.Io.Writer) !void {
-    log.debug("waiting to recieve...", .{});
-    while (in.stream(out, .unlimited)) |n| {
-        _ = n;
-        try out.flush();
-    } else |err| return err;
+    try out.print("hello from client\n", .{});
+    try out.flush();
 }
