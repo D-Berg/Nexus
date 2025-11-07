@@ -2,6 +2,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const cli = @import("cli.zig");
 const server = @import("server.zig");
+const common = @import("common.zig");
+const log = std.log.scoped(.client);
 
 const Io = std.Io;
 
@@ -10,8 +12,7 @@ const assert = std.debug.assert;
 const Allocator = std.mem.Allocator;
 
 var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
-
-pub const sock_path = "/tmp/nxs.sock";
+const sock_path = common.sock_path;
 
 // const ghostty_vt = @import("ghostty-vt");
 
@@ -68,6 +69,7 @@ fn connectToServer(io: Io) !void {
     const stream = try addr.connect(io);
     defer stream.close(io);
 
+    log.debug("successfully connected", .{});
     var read_buf: [1024]u8 = undefined;
     var stream_reader = stream.reader(io, &read_buf);
     const in: *std.Io.Reader = &stream_reader.interface;
@@ -90,11 +92,18 @@ fn connectToServer(io: Io) !void {
     var stdout_writer = std.fs.File.stdout().writer(&stdout_buf);
     const stdout = &stdout_writer.interface;
 
-    const read_thread = try std.Thread.spawn(.{}, readLoop, .{ stdin, out });
-    defer read_thread.join();
+    var f1 = io.async(readLoop, .{ stdin, out });
+    defer f1.cancel(io) catch |err| {
+        log.err("f1 got canceled: {t}", .{err});
+    };
 
-    const write_thread = try std.Thread.spawn(.{}, readLoop, .{ in, stdout });
-    defer write_thread.join();
+    var f2 = io.async(readLoop, .{ in, stdout });
+    defer f1.cancel(io) catch |err| {
+        log.err("f2 got canceled: {t}", .{err});
+    };
+
+    try f1.await(io);
+    try f2.await(io);
 }
 
 // reads from stdin and writes to server

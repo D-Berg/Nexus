@@ -1,22 +1,24 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
-const root = @import("root");
-const c = @import("c");
-const sock_path = root.sock_path;
+const common = @import("common.zig");
+const log = std.log.scoped(.server);
+const sock_path = common.sock_path;
 
 const assert = std.debug.assert;
 
-pub fn shutdown(sig: c_int) callconv(.c) void {
-    std.debug.print("recieved signal: {d}, shutting down...\n", .{sig});
-    std.fs.deleteFileAbsolute(sock_path) catch {};
-    std.process.exit(0);
-}
+// pub fn shutdown(sig: c_int) callconv(.c) void {
+//     std.debug.print("recieved signal: {d}, shutting down...\n", .{sig});
+//     std.fs.deleteFileAbsolute(sock_path) catch {};
+//     std.process.exit(0);
+// }
 
 var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
 pub var log_file: std.Io.File = undefined;
 
 pub fn main() !void {
+    log.info("server started", .{});
+
     const gpa, const is_debug = gpa: {
         break :gpa switch (builtin.mode) {
             .Debug, .ReleaseSafe => .{ debug_allocator.allocator(), true },
@@ -41,56 +43,49 @@ pub fn main() !void {
     try std.posix.dup2(log_file.handle, std.posix.STDERR_FILENO);
     try std.posix.dup2(log_file.handle, std.posix.STDOUT_FILENO);
 
-    std.debug.print("server launched\n", .{});
+    // std.posix.sigaction(std.posix.SIG.INT, &.{
+    //     .handler = .{ .handler = shutdown },
+    //     .mask = 0,
+    //     .flags = 0,
+    // }, null);
+    // std.posix.sigaction(std.posix.SIG.TERM, &.{
+    //     .handler = .{ .handler = shutdown },
+    //     .mask = 0,
+    //     .flags = 0,
+    // }, null);
 
-    std.posix.sigaction(std.posix.SIG.INT, &.{
-        .handler = .{ .handler = shutdown },
-        .mask = 0,
-        .flags = 0,
-    }, null);
-    std.posix.sigaction(std.posix.SIG.TERM, &.{
-        .handler = .{ .handler = shutdown },
-        .mask = 0,
-        .flags = 0,
-    }, null);
+    // const tmp = try std.fs.createFileAbsolute(sock_path, .{});
+    // tmp.close();
+    var addr = try Io.net.UnixAddress.init(sock_path);
 
-    const listener = try std.posix.socket(std.posix.AF.UNIX, std.posix.SOCK.STREAM, 0);
-    defer std.posix.close(listener);
+    var server = try addr.listen(io, .{});
+    defer server.deinit(io);
 
-    var addr = try std.net.Address.initUnix(sock_path);
-
-    try std.posix.bind(listener, &addr.any, addr.getOsSockLen());
-    defer std.fs.deleteFileAbsolute(sock_path) catch {};
-
-    try std.posix.listen(listener, 128);
-
-    std.debug.print("listeneing on {f}\n", .{addr});
+    log.debug("listeneing on {s}\n", .{addr.path});
 
     while (true) {
-        defer std.debug.print("client disconnected\n", .{});
-        var client_address: std.net.Address = undefined;
-        var client_address_len: std.posix.socklen_t = @sizeOf(std.net.Address);
+        defer log.debug("client disconnected", .{});
 
-        const client_sock = try std.posix.accept(listener, &client_address.any, &client_address_len, 0);
+        const stream = try server.accept(io);
+        defer stream.close(io);
 
-        const stream = std.net.Stream{ .handle = client_sock };
-        defer stream.close();
+        log.info("got connection", .{});
 
-        var pty_master: std.fs.File = undefined;
-        var pty_slave: std.fs.File = undefined;
+        // var pty_master: std.fs.File = undefined;
+        // var pty_slave: std.fs.File = undefined;
 
-        const res = c.openpty(&pty_master.handle, &pty_slave.handle, null, null, null);
-        std.debug.print("openpty res = {d}\n", .{res});
-        std.debug.print("master: {d}, slave: {d}\n", .{ pty_master.handle, pty_slave.handle });
-
-        std.debug.print("server: got a connection\n", .{});
-
+        // const res = c.openpty(&pty_master.handle, &pty_slave.handle, null, null, null);
+        // log.debug("openpty res = {d}", .{res});
+        // log.debug("master: {d}, slave: {d}", .{ pty_master.handle, pty_slave.handle });
+        //
+        // log.debug("server: got a connection", .{});
+        //
         var read_buf: [1024]u8 = undefined;
-        var stream_reader = stream.reader(&read_buf);
-        const in: *std.Io.Reader = stream_reader.interface();
+        var stream_reader = stream.reader(io, &read_buf);
+        const in = &stream_reader.interface;
 
         var write_buf: [1024]u8 = undefined;
-        var stream_writer = stream.writer(&write_buf);
+        var stream_writer = stream.writer(io, &write_buf);
         const out = &stream_writer.interface;
 
         // switch (try std.posix.fork()) {
@@ -114,32 +109,35 @@ pub fn main() !void {
         //     },
         // }
 
-        var pty_writer = pty_master.writer(&.{});
-        var pty_reader = pty_master.reader(&.{});
+        // var pty_writer = pty_master.writer(&.{});
+        // var pty_reader = pty_master.reader(&.{});
 
-        const ptw = &pty_writer.interface;
-        const ptr = &pty_reader.interface;
+        // const ptw = &pty_writer.interface;
+        // const ptr = &pty_reader.interface;
 
-        std.debug.print("waiting to recieve from client\n", .{});
+        log.debug("waiting to recieve from client", .{});
 
         while (in.takeDelimiter('\n')) |maybe_line| {
             if (maybe_line) |line| {
-                std.debug.print("server: recieved line: '{s}'\n", .{line});
-                try ptw.writeAll(line);
-                try ptw.flush();
+                log.debug("server: recieved line: '{s}'", .{line});
+                // try ptw.writeAll(line);
+                // try ptw.flush();
 
-                var b: [1024]u8 = undefined;
-                var data: [1][]u8 = .{b[0..]};
-                const n = try ptr.readVec(&data);
+                // var b: [1024]u8 = undefined;
+                // var data: [1][]u8 = .{b[0..]};
+                // const n = try ptr.readVec(&data);
 
-                const zsh_data = b[0..n];
-                std.debug.print("server recieved from zsh: '{s}'\n", .{zsh_data});
+                // const zsh_data = b[0..n];
+                // std.debug.print("server recieved from zsh: '{s}'\n", .{zsh_data});
 
-                try out.writeAll(zsh_data);
+                try out.print("you sent: {s}\n", .{line});
                 try out.flush();
-            } else break; //std.debug.print("recieved null\n", .{});
+            } else {
+                log.debug("recieved null\n", .{});
+                break;
+            }
         } else |err| {
-            std.debug.print("server: stream error ({t})\n", .{err});
+            log.err("read error ({t})", .{err});
             return err;
         }
     }
