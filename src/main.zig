@@ -65,27 +65,22 @@ pub fn main() !void {
             const sock_path = try std.fmt.bufPrint(&sock_path_buf, "/tmp/nxs-{d}/default", .{uid});
             try Io.Dir.cwd().makePath(io, sock_path[0..std.mem.findScalarLast(u8, sock_path, '/').?]);
 
-            if (Io.Dir.cwd().access(io, sock_path, .{
+            Io.Dir.cwd().access(io, sock_path, .{
                 .execute = false,
                 .read = false,
                 .write = false,
                 .follow_symlinks = false,
-            })) {
-                std.debug.print("server exists, connecting\n", .{});
-                try client.run(io, sock_path);
-            } else |_| {
-                switch (try std.posix.fork()) {
-                    0 => {
-                        _ = try std.posix.setsid();
-                        try server.main();
-                    },
+            }) catch switch (try std.posix.fork()) {
+                0 => {
+                    _ = try std.posix.setsid();
+                    try server.main();
+                },
+                else => |pid| {
+                    log.debug("server is running on pid: {d}", .{pid});
+                },
+            };
 
-                    else => |pid| {
-                        std.debug.print("server is running on pid: {d}\n", .{pid});
-                        try client.run(io, sock_path);
-                    },
-                }
-            }
+            try client.run(io, gpa, sock_path);
         },
     }
 }
