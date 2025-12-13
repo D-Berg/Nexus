@@ -36,27 +36,7 @@ pub fn main() !void {
 
     log_file = try Io.Dir.cwd().createFile(io, "log_file.txt", .{ .truncate = true });
     defer log_file.close(io);
-    // try log_file.seekFromEnd(0);
 
-    // server should print only to log_file
-    // try std.posix.dup2(log_file.handle, std.posix.STDIN_FILENO);
-    // try std.posix.dup2(log_file.handle, std.posix.STDERR_FILENO);
-    // try std.posix.dup2(log_file.handle, std.posix.STDOUT_FILENO);
-
-    // std.posix.sigaction(std.posix.SIG.INT, &.{
-    //     .handler = .{ .handler = shutdown },
-    //     .mask = 0,
-    //     .flags = 0,
-    // }, null);
-    // std.posix.sigaction(std.posix.SIG.TERM, &.{
-    //     .handler = .{ .handler = shutdown },
-    //     .mask = 0,
-    //     .flags = 0,
-    // }, null);
-
-    // const tmp = try std.fs.createFileAbsolute(sock_path, .{});
-    // tmp.close();
-    //
     const user_id = std.posix.getuid();
 
     var sock_path_buf: [std.posix.PATH_MAX]u8 = undefined;
