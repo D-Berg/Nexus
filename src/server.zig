@@ -107,15 +107,8 @@ const Server = struct {
     }
 
     pub fn run(self: *Server, io: Io, gpa: std.mem.Allocator) !void {
-        // var arena_impl: std.heap.ArenaAllocator = .init(gpa);
-        // defer arena_impl.deinit();
-        //
-        // const arena = arena_impl.allocator();
-        //
-        //
-        //
-        const pty = try Pty.open(io);
-        _ = pty;
+        const child = try Child.spawn(io, gpa, &.{"bash"});
+        _ = child;
 
         var event_queue_buf: [MAX_EVENT_QUEUE_COUNT]Event = undefined;
         var event_queue: Io.Queue(Event) = .init(&event_queue_buf);
@@ -240,3 +233,65 @@ pub fn EnumId(comptime T: type) type {
         }
     };
 }
+
+pub const Child = struct {
+    pid: std.posix.pid_t,
+    pty: Pty,
+
+    pub fn spawn(io: Io, gpa: std.mem.Allocator, argv: []const []const u8) !Child {
+        const pty = try Pty.open(io);
+        errdefer {
+            pty.master.close(io);
+            pty.slave.close(io);
+        }
+
+        var arena_allocator = std.heap.ArenaAllocator.init(gpa);
+        defer arena_allocator.deinit();
+        const arena = arena_allocator.allocator();
+
+        const argv_buf = try arena.allocSentinel(?[*:0]const u8, argv.len, null);
+        for (argv, 0..) |arg, i| argv_buf[i] = (try arena.dupeZ(u8, arg)).ptr;
+
+        const prog_fileno = 3;
+        comptime assert(@max(
+            std.posix.STDIN_FILENO,
+            std.posix.STDOUT_FILENO,
+            std.posix.STDERR_FILENO,
+        ) + 1 == prog_fileno);
+
+        const envp: [*:null]const ?[*:0]const u8 = m: {
+            const prog_fd = 3;
+            if (builtin.link_libc) {
+                break :m (try std.process.createEnvironFromExisting(arena, std.c.environ, .{
+                    .zig_progress_fd = prog_fd,
+                })).ptr;
+            } else if (builtin.output_mode == .Exe) {
+                // Then we have Zig start code and this works.
+                // TODO type-safety for null-termination of `os.environ`.
+                break :m (try std.process.createEnvironFromExisting(arena, @ptrCast(std.os.environ.ptr), .{
+                    .zig_progress_fd = prog_fd,
+                })).ptr;
+            } else {
+                // TODO come up with a solution for this.
+                @panic("missing std lib enhancement: ChildProcess implementation has no way to collect the environment variables to forward to the child process");
+            }
+        };
+
+        const pid = try std.posix.fork();
+        switch (pid) {
+            0 => {
+                // child
+                try std.posix.dup2(pty.slave.handle, std.posix.STDIN_FILENO);
+                try std.posix.dup2(pty.slave.handle, std.posix.STDOUT_FILENO);
+                try std.posix.dup2(pty.slave.handle, std.posix.STDERR_FILENO);
+
+                std.posix.execvpeZ_expandArg0(.no_expand, argv_buf.ptr[0].?, argv_buf.ptr, envp) catch {
+                    std.process.exit(1);
+                };
+            },
+            else => {
+                return Child{ .pid = pid, .pty = pty };
+            },
+        }
+    }
+};

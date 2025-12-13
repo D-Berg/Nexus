@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const cli = @import("cli.zig");
 const server = @import("server.zig");
 const log = std.log.scoped(.client);
+const client = @import("client.zig");
 
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -71,7 +72,7 @@ pub fn main() !void {
                 .follow_symlinks = false,
             })) {
                 std.debug.print("server exists, connecting\n", .{});
-                try connectToServer(io, sock_path);
+                try client.run(io, sock_path);
             } else |_| {
                 switch (try std.posix.fork()) {
                     0 => {
@@ -81,43 +82,10 @@ pub fn main() !void {
 
                     else => |pid| {
                         std.debug.print("server is running on pid: {d}\n", .{pid});
-                        try connectToServer(io, sock_path);
+                        try client.run(io, sock_path);
                     },
                 }
             }
         },
     }
-}
-
-fn connectToServer(io: Io, sock_path: []const u8) !void {
-    std.debug.print("client: connecting to server\n", .{});
-
-    var addr = try Io.net.UnixAddress.init(sock_path);
-    const stream = get_steam: {
-        const max_retries = 3;
-        var retries: usize = 0;
-
-        var last_err: anyerror = error.Unknown;
-        while (retries < max_retries) {
-            if (addr.connect(io)) |stream| {
-                break :get_steam stream;
-            } else |err| {
-                last_err = err;
-                try io.sleep(.fromMilliseconds(500), .real);
-            }
-            retries += 1;
-        }
-
-        return last_err;
-    };
-    defer stream.close(io);
-
-    log.debug("successfully connected", .{});
-
-    var write_buf: [1024]u8 = undefined;
-    var stream_writer = stream.writer(io, &write_buf);
-    const out = &stream_writer.interface;
-
-    try out.print("hello from client\n", .{});
-    try out.flush();
 }
