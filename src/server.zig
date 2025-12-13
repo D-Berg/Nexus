@@ -78,6 +78,7 @@ const Client = struct {
     /// unix stream
     stream: std.Io.net.Stream,
     id: Id,
+    group: Io.Group = .init,
 
     const Id = enum(u32) {
         _,
@@ -104,7 +105,11 @@ const Session = struct {
 
 const Event = union(enum) {
     accept: std.Io.net.Stream,
+    client_closed: Client.Id,
+    message: []const u8,
 };
+
+const EventQueue = *Io.Queue(Event);
 
 const Server = struct {
     io_server: std.Io.net.Server,
@@ -135,32 +140,109 @@ const Server = struct {
         var accept_loop = try io.concurrent(acceptLoop, .{ self, io, &event_queue });
         defer accept_loop.cancel(io) catch {};
 
-        while (true) {
-            switch (try event_queue.getOne(io)) {
+        event_loop: while (true) {
+            const event = try event_queue.getOne(io);
+            log.debug("recieved '{t}' event", .{event});
+            switch (event) {
                 .accept => |stream| {
+                    try self.clients_mutex.lock(io);
+                    defer self.clients_mutex.unlock(io);
+
                     const client_count = self.clients.count();
                     log.debug("client count = {d}", .{client_count});
                     if (client_count <= MAX_CLIENTS) {
-                        try self.clients.put(gpa, self.next_client_id, Client{
+                        try self.clients.ensureUnusedCapacity(gpa, 1);
+                        self.clients.putAssumeCapacity(self.next_client_id, .{
                             .stream = stream,
                             .id = self.next_client_id,
+                            .group = .init,
                         });
+                        const client = self.clients.getPtr(self.next_client_id).?;
+                        client.group.concurrent(io, readMessageLoop, .{
+                            io, gpa, self, self.next_client_id, &event_queue,
+                        }) catch |err| {
+                            log.err("client({d}): failed to spawn readMessageLoop: {t}", .{ self.next_client_id, err });
+                            client.stream.close(io);
+                            _ = self.clients.fetchSwapRemove(self.next_client_id);
+                            continue :event_loop;
+                        };
+
                         self.next_client_id.increment();
                     } else {
                         log.warn("MAX_CLIENTS exceded, refusing connection", .{});
                         stream.close(io);
                     }
                 },
+                .client_closed => |id| {
+                    log.info("client({d}) closing...", .{id});
+                    try self.clients_mutex.lock(io);
+                    defer self.clients_mutex.unlock(io);
+
+                    const kv = self.clients.fetchSwapRemove(id) orelse {
+                        log.info("client({d}) already closed", .{id});
+                        continue :event_loop;
+                    };
+                    var client = kv.value;
+                    client.group.cancel(io);
+                    client.stream.close(io);
+                    log.info("client({d}) closed", .{id});
+                },
+
+                .message => {},
             }
         }
     }
 
-    fn acceptLoop(self: *Server, io: Io, event_queue: *Io.Queue(Event)) !void {
+    fn acceptLoop(self: *Server, io: Io, event_queue: EventQueue) !void {
         while (!io.cancelRequested()) {
             const stream = try self.io_server.accept(io);
             errdefer stream.close(io);
+
+            log.debug("revieved stream, creating accept event", .{});
 
             try event_queue.putOne(io, .{ .accept = stream });
         }
     }
 };
+
+fn readMessageLoop(
+    io: Io,
+    gpa: std.mem.Allocator,
+    server: *Server,
+    client_id: Client.Id,
+    event_queue: EventQueue,
+) void {
+    defer log.debug("client({d}) finished readMessageLoop", .{client_id});
+    var arena_impl: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_impl.deinit();
+
+    const arena = arena_impl.allocator();
+    _ = arena;
+
+    var client_stream: std.Io.net.Stream = undefined;
+    {
+        server.clients_mutex.lock(io) catch {
+            log.err("client({d}): Failed to lock server clients mutex", .{client_id});
+        };
+        defer server.clients_mutex.unlock(io);
+        const client = server.clients.get(client_id) orelse {
+            return;
+        };
+        client_stream = client.stream;
+    }
+    var read_buf: [4096]u8 = undefined;
+    var reader = client_stream.reader(io, &read_buf);
+    const in: *Io.Reader = &reader.interface;
+
+    var buf: [4096]u8 = undefined;
+    var data = [1][]u8{buf[0..]};
+
+    while (!io.cancelRequested()) {
+        const n = in.readVec(&data) catch {
+            event_queue.putOne(io, .{ .client_closed = client_id }) catch {};
+            return;
+        };
+
+        log.debug("client({d}): message[{d}, '{s}']", .{ client_id, n, buf[0..n] });
+    }
+}
