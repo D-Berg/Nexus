@@ -11,13 +11,6 @@ pub fn build(b: *std.Build) void {
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "version", version);
 
-    const translate_c = b.addTranslateC(.{
-        .root_source_file = b.path("include/c.h"),
-        .optimize = optimize,
-        .target = target,
-        .link_libc = true,
-    });
-
     const exe = b.addExecutable(.{
         .name = "nxs",
         .root_module = b.createModule(.{
@@ -26,7 +19,6 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
-    exe.root_module.addImport("c", translate_c.createModule());
     exe.root_module.addOptions("build_options", build_options);
 
     b.installArtifact(exe);

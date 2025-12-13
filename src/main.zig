@@ -5,10 +5,9 @@ const server = @import("server.zig");
 const log = std.log.scoped(.client);
 
 const Io = std.Io;
+const Allocator = std.mem.Allocator;
 
 const assert = std.debug.assert;
-
-const Allocator = std.mem.Allocator;
 
 var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
 

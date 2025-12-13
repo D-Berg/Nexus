@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const log = std.log.scoped(.server);
+const Pty = @import("Pty.zig");
 
 const assert = std.debug.assert;
 
@@ -111,6 +112,10 @@ const Server = struct {
         //
         // const arena = arena_impl.allocator();
         //
+        //
+        //
+        const pty = try Pty.open(io);
+        _ = pty;
 
         var event_queue_buf: [MAX_EVENT_QUEUE_COUNT]Event = undefined;
         var event_queue: Io.Queue(Event) = .init(&event_queue_buf);
