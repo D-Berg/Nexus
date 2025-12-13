@@ -104,7 +104,12 @@ const Server = struct {
         var accept_loop = try io.concurrent(acceptLoop, .{ self, io, gpa });
         defer accept_loop.cancel(io) catch {};
 
-        while (!io.cancelRequested()) {
+        while (true) {
+            if (io.cancelRequested()) {
+                // TODO: cleanup?
+                break;
+            }
+
             try io.sleep(.fromSeconds(1), .real);
         }
     }
