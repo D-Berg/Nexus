@@ -2,9 +2,19 @@ const std = @import("std");
 const log = std.log.scoped(.client);
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+const root = @import("root");
 
 pub fn run(io: Io, gpa: Allocator, sock_path: []const u8) !void {
     _ = gpa;
+
+    const log_file = try Io.Dir.cwd().createFile(io, "client.log", .{
+        .truncate = true,
+        .lock = .shared,
+    });
+    defer log_file.close(io);
+
+    try std.posix.dup2(log_file.handle, std.posix.STDERR_FILENO);
+
     try connectToServer(io, sock_path);
 }
 

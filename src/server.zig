@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const log = std.log.scoped(.server);
 const Pty = @import("Pty.zig");
+const root = @import("root");
 
 const assert = std.debug.assert;
 
@@ -13,12 +14,8 @@ const assert = std.debug.assert;
 // }
 
 var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
-pub var log_file: std.Io.File = undefined;
 
 pub fn main() !void {
-    log.info("server started", .{});
-    defer log.info("server shutdown", .{});
-
     const gpa, const is_debug = gpa: {
         break :gpa switch (builtin.mode) {
             .Debug, .ReleaseSafe => .{ debug_allocator.allocator(), true },
@@ -35,8 +32,16 @@ pub fn main() !void {
 
     const io = threaded.io();
 
-    log_file = try Io.Dir.cwd().createFile(io, "log_file.txt", .{ .truncate = true });
+    const log_file = try Io.Dir.cwd().createFile(io, "server.log", .{
+        .truncate = true,
+        .lock = .shared,
+    });
     defer log_file.close(io);
+
+    try std.posix.dup2(log_file.handle, std.posix.STDERR_FILENO);
+
+    log.info("server started", .{});
+    defer log.info("server shutdown", .{});
 
     const user_id = std.posix.getuid();
 
@@ -173,7 +178,7 @@ const Server = struct {
             const stream = try self.io_server.accept(io);
             errdefer stream.close(io);
 
-            log.debug("revieved stream, creating accept event", .{});
+            // log.debug("revieved stream, creating accept event", .{});
 
             try event_queue.putOne(io, .{ .accept = stream });
         }
@@ -187,7 +192,7 @@ fn readMessageLoop(
     client_id: Client.Id,
     event_queue: EventQueue,
 ) void {
-    defer log.debug("client({d}) finished readMessageLoop", .{client_id});
+    // defer log.debug("client({d}) finished readMessageLoop", .{client_id});
     var arena_impl: std.heap.ArenaAllocator = .init(gpa);
     defer arena_impl.deinit();
 
@@ -197,7 +202,7 @@ fn readMessageLoop(
     var client_stream: std.Io.net.Stream = undefined;
     {
         server.clients_mutex.lock(io) catch {
-            log.err("client({d}): Failed to lock server clients mutex", .{client_id});
+            // log.err("client({d}): Failed to lock server clients mutex", .{client_id});
         };
         defer server.clients_mutex.unlock(io);
         const client = server.clients.get(client_id) orelse {
@@ -217,8 +222,9 @@ fn readMessageLoop(
             event_queue.putOne(io, .{ .client_closed = client_id }) catch {};
             return;
         };
+        _ = n;
 
-        log.debug("client({d}): message[{d}, '{s}']", .{ client_id, n, buf[0..n] });
+        // log.debug("client({d}): message[{d}, '{s}']", .{ client_id, n, buf[0..n] });
     }
 }
 
