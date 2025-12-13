@@ -57,7 +57,6 @@ pub fn main() !void {
 const Client = struct {
     /// unix stream
     stream: std.Io.net.Stream,
-    id: Id,
     group: Io.Group = .init,
 
     const Id = EnumId(u32);
@@ -133,7 +132,6 @@ const Server = struct {
                         try self.clients.ensureUnusedCapacity(gpa, 1);
                         self.clients.putAssumeCapacity(self.next_client_id, .{
                             .stream = stream,
-                            .id = self.next_client_id,
                             .group = .init,
                         });
                         const client = self.clients.getPtr(self.next_client_id).?;
