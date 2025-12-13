@@ -80,27 +80,16 @@ const Client = struct {
     id: Id,
     group: Io.Group = .init,
 
-    const Id = enum(u32) {
-        _,
-        fn increment(self: *Id) void {
-            const num: u32 = @intFromEnum(self.*);
-            self.* = @enumFromInt(num + 1);
-        }
-    };
+    const Id = EnumId(u32);
 };
 
+// TODO: tweak with build options maybe
 const MAX_CLIENTS = 100;
 const MAX_EVENT_QUEUE_COUNT = 1000;
 const MAX_SESSIONS = 150;
 
 const Session = struct {
-    const Id = enum(u32) {
-        _,
-        fn increment(self: *Id) void {
-            const num: u32 = @intFromEnum(self.*);
-            self.* = @enumFromInt(num + 1);
-        }
-    };
+    const Id = EnumId(u32);
 };
 
 const Event = union(enum) {
@@ -111,21 +100,30 @@ const Event = union(enum) {
 
 const EventQueue = *Io.Queue(Event);
 
+const Window = struct {
+    const Id = EnumId(u32);
+};
+
 const Server = struct {
     io_server: std.Io.net.Server,
 
     clients_mutex: std.Io.Mutex = .init,
     clients: std.AutoArrayHashMapUnmanaged(Client.Id, Client) = .empty,
-    next_client_id: Client.Id = @enumFromInt(0),
+    next_client_id: Client.Id = .zero,
 
     sessions: std.AutoArrayHashMapUnmanaged(Session.Id, Session) = .empty,
-    next_session_id: Session.Id = @enumFromInt(0),
+    next_session_id: Session.Id = .zero,
+
+    windows: std.AutoArrayHashMapUnmanaged(Window.Id, Window) = .empty,
+    next_window_id: Window.Id = .zero,
 
     pub fn deinit(self: *Server, io: Io, gpa: std.mem.Allocator) void {
         for (self.clients.values()) |client| {
             client.stream.close(io);
         }
         self.clients.deinit(gpa);
+
+        // TODO: CLEANUP RESOURCES,
     }
 
     pub fn run(self: *Server, io: Io, gpa: std.mem.Allocator) !void {
@@ -133,6 +131,7 @@ const Server = struct {
         // defer arena_impl.deinit();
         //
         // const arena = arena_impl.allocator();
+        //
 
         var event_queue_buf: [MAX_EVENT_QUEUE_COUNT]Event = undefined;
         var event_queue: Io.Queue(Event) = .init(&event_queue_buf);
@@ -245,4 +244,16 @@ fn readMessageLoop(
 
         log.debug("client({d}): message[{d}, '{s}']", .{ client_id, n, buf[0..n] });
     }
+}
+
+pub fn EnumId(comptime T: type) type {
+    return enum(T) {
+        const Self = @This();
+        zero = 0,
+        _,
+        fn increment(self: *Self) void {
+            const num: u32 = @intFromEnum(self.*);
+            self.* = @enumFromInt(num + 1);
+        }
+    };
 }
