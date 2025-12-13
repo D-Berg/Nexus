@@ -75,7 +75,9 @@ pub fn main() !void {
 }
 
 const Client = struct {
+    /// unix stream
     stream: std.Io.net.Stream,
+    id: Id,
 
     const Id = enum(u32) {
         _,
@@ -87,11 +89,32 @@ const Client = struct {
 };
 
 const MAX_CLIENTS = 100;
+const MAX_EVENT_QUEUE_COUNT = 1000;
+const MAX_SESSIONS = 150;
+
+const Session = struct {
+    const Id = enum(u32) {
+        _,
+        fn increment(self: *Id) void {
+            const num: u32 = @intFromEnum(self.*);
+            self.* = @enumFromInt(num + 1);
+        }
+    };
+};
+
+const Event = union(enum) {
+    accept: std.Io.net.Stream,
+};
+
 const Server = struct {
     io_server: std.Io.net.Server,
+
     clients_mutex: std.Io.Mutex = .init,
     clients: std.AutoArrayHashMapUnmanaged(Client.Id, Client) = .empty,
     next_client_id: Client.Id = @enumFromInt(0),
+
+    sessions: std.AutoArrayHashMapUnmanaged(Session.Id, Session) = .empty,
+    next_session_id: Session.Id = @enumFromInt(0),
 
     pub fn deinit(self: *Server, io: Io, gpa: std.mem.Allocator) void {
         for (self.clients.values()) |client| {
@@ -101,38 +124,43 @@ const Server = struct {
     }
 
     pub fn run(self: *Server, io: Io, gpa: std.mem.Allocator) !void {
-        var accept_loop = try io.concurrent(acceptLoop, .{ self, io, gpa });
+        // var arena_impl: std.heap.ArenaAllocator = .init(gpa);
+        // defer arena_impl.deinit();
+        //
+        // const arena = arena_impl.allocator();
+
+        var event_queue_buf: [MAX_EVENT_QUEUE_COUNT]Event = undefined;
+        var event_queue: Io.Queue(Event) = .init(&event_queue_buf);
+
+        var accept_loop = try io.concurrent(acceptLoop, .{ self, io, &event_queue });
         defer accept_loop.cancel(io) catch {};
 
         while (true) {
-            if (io.cancelRequested()) {
-                // TODO: cleanup?
-                break;
+            switch (try event_queue.getOne(io)) {
+                .accept => |stream| {
+                    const client_count = self.clients.count();
+                    log.debug("client count = {d}", .{client_count});
+                    if (client_count <= MAX_CLIENTS) {
+                        try self.clients.put(gpa, self.next_client_id, Client{
+                            .stream = stream,
+                            .id = self.next_client_id,
+                        });
+                        self.next_client_id.increment();
+                    } else {
+                        log.warn("MAX_CLIENTS exceded, refusing connection", .{});
+                        stream.close(io);
+                    }
+                },
             }
-
-            try io.sleep(.fromSeconds(1), .real);
         }
     }
 
-    fn acceptLoop(self: *Server, io: Io, gpa: std.mem.Allocator) !void {
+    fn acceptLoop(self: *Server, io: Io, event_queue: *Io.Queue(Event)) !void {
         while (!io.cancelRequested()) {
             const stream = try self.io_server.accept(io);
             errdefer stream.close(io);
 
-            log.info("client connected", .{});
-
-            {
-                try self.clients_mutex.lock(io);
-                defer self.clients_mutex.unlock(io);
-
-                if (self.clients.count() <= MAX_CLIENTS) {
-                    try self.clients.put(gpa, self.next_client_id, Client{ .stream = stream });
-                    self.next_client_id.increment();
-                } else {
-                    log.warn("MAX_CLIENTS exceded, refusing connection", .{});
-                    stream.close(io);
-                }
-            }
+            try event_queue.putOne(io, .{ .accept = stream });
         }
     }
 };
