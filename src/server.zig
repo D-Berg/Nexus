@@ -5,6 +5,7 @@ const log = std.log.scoped(.server);
 const Pty = @import("Pty.zig");
 const root = @import("root");
 const util = @import("util.zig");
+const Allocator = std.mem.Allocator;
 const EnumId = util.EnumId;
 
 const assert = std.debug.assert;
@@ -56,7 +57,7 @@ pub fn main() !void {
 
     log.debug("listeneing on {s}\n", .{addr.path});
 
-    var server: Server = .{ .io_server = io_server };
+    var server: Server = try .init(gpa, io_server);
     defer server.deinit(io, gpa);
 
     try server.run(io, gpa);
@@ -74,6 +75,8 @@ const Client = struct {
 const MAX_CLIENTS = 100;
 const MAX_EVENT_QUEUE_COUNT = 1000;
 const MAX_SESSIONS = 150;
+const MAX_PANES = 150;
+const MAX_WINDOWS = 150;
 
 const Session = struct {
     const Id = EnumId(u32);
@@ -93,7 +96,13 @@ const Window = struct {
 
 const Pane = struct {
     // TODO: add ghostty terminal
-    //
+    pty: Pty,
+
+    pub fn deinit(io: Io) void {
+        _ = io;
+        @panic("TODO");
+    }
+
     const Id = EnumId(u32);
 };
 
@@ -109,6 +118,15 @@ const Server = struct {
 
     windows: std.AutoArrayHashMapUnmanaged(Window.Id, Window) = .empty,
     next_window_id: Window.Id = .zero,
+
+    pub fn init(gpa: Allocator, io_server: Io.net.Server) !Server {
+        var server: Server = .{ .io_server = io_server };
+        try server.clients.ensureTotalCapacity(gpa, MAX_CLIENTS);
+        try server.sessions.ensureTotalCapacity(gpa, MAX_SESSIONS);
+        try server.sessions.ensureTotalCapacity(gpa, MAX_PANES);
+        try server.windows.ensureUnusedCapacity(gpa, MAX_WINDOWS);
+        return server;
+    }
 
     pub fn deinit(self: *Server, io: Io, gpa: std.mem.Allocator) void {
         for (self.clients.values()) |client| {
@@ -129,52 +147,12 @@ const Server = struct {
         var accept_loop = try io.concurrent(acceptLoop, .{ self, io, &event_queue });
         defer accept_loop.cancel(io) catch {};
 
-        event_loop: while (true) {
+        while (true) {
             const event = try event_queue.getOne(io);
             log.debug("recieved '{t}' event", .{event});
             switch (event) {
-                .accept => |stream| {
-                    try self.clients_mutex.lock(io);
-                    defer self.clients_mutex.unlock(io);
-
-                    const client_count = self.clients.count();
-                    log.debug("client count = {d}", .{client_count});
-                    if (client_count <= MAX_CLIENTS) {
-                        try self.clients.ensureUnusedCapacity(gpa, 1);
-                        self.clients.putAssumeCapacity(self.next_client_id, .{
-                            .stream = stream,
-                            .group = .init,
-                        });
-                        const client = self.clients.getPtr(self.next_client_id).?;
-                        client.group.concurrent(io, readMessageLoop, .{
-                            io, gpa, self, self.next_client_id, &event_queue,
-                        }) catch |err| {
-                            log.err("client({d}): failed to spawn readMessageLoop: {t}", .{ self.next_client_id, err });
-                            client.stream.close(io);
-                            _ = self.clients.fetchSwapRemove(self.next_client_id);
-                            continue :event_loop;
-                        };
-
-                        self.next_client_id.increment();
-                    } else {
-                        log.warn("MAX_CLIENTS exceded, refusing connection", .{});
-                        stream.close(io);
-                    }
-                },
-                .client_closed => |id| {
-                    log.info("client({d}) closing...", .{id});
-                    try self.clients_mutex.lock(io);
-                    defer self.clients_mutex.unlock(io);
-
-                    const kv = self.clients.fetchSwapRemove(id) orelse {
-                        log.info("client({d}) already closed", .{id});
-                        continue :event_loop;
-                    };
-                    var client = kv.value;
-                    client.group.cancel(io);
-                    client.stream.close(io);
-                    log.info("client({d}) closed", .{id});
-                },
+                .accept => |stream| try self.acceptClient(io, gpa, &event_queue, stream),
+                .client_closed => |id| try self.closeClient(io, id),
 
                 .message => {},
             }
@@ -190,6 +168,56 @@ const Server = struct {
 
             try event_queue.putOne(io, .{ .accept = stream });
         }
+    }
+
+    fn acceptClient(
+        self: *Server,
+        io: Io,
+        gpa: Allocator,
+        event_queue: EventQueue,
+        stream: Io.net.Stream,
+    ) !void {
+        try self.clients_mutex.lock(io);
+        defer self.clients_mutex.unlock(io);
+
+        const client_count = self.clients.count();
+        log.debug("client count = {d}", .{client_count});
+        if (client_count < MAX_CLIENTS) {
+            const gop = self.clients.getOrPutAssumeCapacity(self.next_client_id);
+            assert(!gop.found_existing);
+            gop.value_ptr.* = .{
+                .stream = stream,
+                .group = .init,
+            };
+            gop.value_ptr.group.concurrent(io, readMessageLoop, .{
+                io, gpa, self, self.next_client_id, event_queue,
+            }) catch |err| {
+                log.err("client({d}): failed to spawn readMessageLoop: {t}", .{ self.next_client_id, err });
+                gop.value_ptr.stream.close(io);
+                _ = self.clients.fetchSwapRemove(self.next_client_id);
+                return;
+            };
+
+            self.next_client_id.increment();
+        } else {
+            log.warn("MAX_CLIENTS exceded, refusing connection", .{});
+            stream.close(io);
+        }
+    }
+
+    fn closeClient(self: *Server, io: Io, client_id: Client.Id) !void {
+        log.info("client({d}) closing...", .{client_id});
+        try self.clients_mutex.lock(io);
+        defer self.clients_mutex.unlock(io);
+
+        const kv = self.clients.fetchSwapRemove(client_id) orelse {
+            log.info("client({d}) already closed", .{client_id});
+            return;
+        };
+        var client = kv.value;
+        client.group.cancel(io);
+        client.stream.close(io);
+        log.info("client({d}) closed", .{client_id});
     }
 };
 
@@ -211,6 +239,7 @@ fn readMessageLoop(
     {
         server.clients_mutex.lock(io) catch {
             // log.err("client({d}): Failed to lock server clients mutex", .{client_id});
+            return;
         };
         defer server.clients_mutex.unlock(io);
         const client = server.clients.get(client_id) orelse {
