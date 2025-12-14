@@ -5,7 +5,7 @@ pub fn EnumId(comptime T: type) type {
         const Self = @This();
         zero = 0,
         _,
-        pub fn increment(self: *Self) void {
+        pub inline fn increment(self: *Self) void {
             const num: u32 = @intFromEnum(self.*);
             self.* = @enumFromInt(num + 1);
         }
