@@ -194,8 +194,8 @@ const Server = struct {
             }) catch |err| {
                 log.err("client({d}): failed to spawn readMessageLoop: {t}", .{ self.next_client_id, err });
                 gop.value_ptr.stream.close(io);
-                _ = self.clients.fetchSwapRemove(self.next_client_id);
-                return;
+                assert(self.clients.fetchSwapRemove(self.next_client_id) != null);
+                return err;
             };
 
             self.next_client_id.increment();
