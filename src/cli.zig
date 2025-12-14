@@ -44,6 +44,7 @@ pub fn parse(args: []const []const u8, diag: ?*Diagnostics) !Command {
     return .launch_server;
 }
 
+/// Only allocates if an error occurs
 pub const Diagnostics = struct {
     gpa: std.mem.Allocator,
     state: std.heap.ArenaAllocator.State,
@@ -72,5 +73,15 @@ pub const Diagnostics = struct {
         try self.err_messages.ensureUnusedCapacity(arena, 1);
 
         self.err_messages.appendAssumeCapacity(try std.fmt.allocPrint(arena, fmt, args));
+    }
+
+    pub fn format(
+        self: Diagnostics,
+        writer: *std.Io.Writer,
+    ) std.Io.Writer.Error!void {
+        _ = self;
+        _ = writer;
+
+        @panic("TODO");
     }
 };

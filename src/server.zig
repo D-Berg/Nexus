@@ -4,6 +4,8 @@ const Io = std.Io;
 const log = std.log.scoped(.server);
 const Pty = @import("Pty.zig");
 const root = @import("root");
+const util = @import("util.zig");
+const EnumId = util.EnumId;
 
 const assert = std.debug.assert;
 
@@ -86,6 +88,12 @@ const Event = union(enum) {
 const EventQueue = *Io.Queue(Event);
 
 const Window = struct {
+    const Id = EnumId(u32);
+};
+
+const Pane = struct {
+    // TODO: add ghostty terminal
+    //
     const Id = EnumId(u32);
 };
 
@@ -226,18 +234,6 @@ fn readMessageLoop(
 
         // log.debug("client({d}): message[{d}, '{s}']", .{ client_id, n, buf[0..n] });
     }
-}
-
-pub fn EnumId(comptime T: type) type {
-    return enum(T) {
-        const Self = @This();
-        zero = 0,
-        _,
-        fn increment(self: *Self) void {
-            const num: u32 = @intFromEnum(self.*);
-            self.* = @enumFromInt(num + 1);
-        }
-    };
 }
 
 pub const Child = struct {
