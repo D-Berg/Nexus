@@ -147,16 +147,11 @@ const Server = struct {
         var accept_loop = try io.concurrent(acceptLoop, .{ self, io, &event_queue });
         defer accept_loop.cancel(io) catch {};
 
-        while (true) {
-            const event = try event_queue.getOne(io);
-            log.debug("recieved '{t}' event", .{event});
-            switch (event) {
-                .accept => |stream| try self.acceptClient(io, gpa, &event_queue, stream),
-                .client_closed => |id| try self.closeClient(io, id),
-
-                .message => {},
-            }
-        }
+        while (event_queue.getOne(io)) |event| switch (event) {
+            .accept => |stream| try self.acceptClient(io, gpa, &event_queue, stream),
+            .client_closed => |id| try self.closeClient(io, id),
+            .message => {},
+        } else |err| return err;
     }
 
     fn acceptLoop(self: *Server, io: Io, event_queue: EventQueue) !void {
