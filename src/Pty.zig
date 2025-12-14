@@ -26,6 +26,11 @@ pub fn open(io: Io) !Pty {
     };
 }
 
+pub fn close(self: Pty, io: Io) void {
+    self.master.close(io);
+    self.slave.close(io);
+}
+
 // https://git.musl-libc.org/cgit/musl/tree/src/misc/openpty.c
 fn openptyLinux(io: Io) !Pty {
     const master = try Io.Dir.cwd().openFile(io, "/dev/ptmx", .{

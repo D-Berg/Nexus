@@ -95,15 +95,21 @@ const Window = struct {
 };
 
 const Pane = struct {
-    // TODO: add ghostty terminal
-    pty: Pty,
-
-    pub fn deinit(io: Io) void {
-        _ = io;
-        @panic("TODO");
-    }
+    // TODO: add ghostty terminal, handles scrollback
+    child: Child,
+    group: Io.Group = .init,
 
     const Id = EnumId(u32);
+
+    pub fn init(io: Io, gpa: Allocator, argv: []const []const u8) !Pane {
+        const child = try Child.spawn(io, gpa, argv);
+        _ = child;
+    }
+
+    pub fn deinit(self: *Pane, io: Io) void {
+        self.child.kill(io);
+        self.group.cancel(io);
+    }
 };
 
 const Server = struct {
@@ -119,12 +125,15 @@ const Server = struct {
     windows: std.AutoArrayHashMapUnmanaged(Window.Id, Window) = .empty,
     next_window_id: Window.Id = .zero,
 
+    panes: std.AutoArrayHashMapUnmanaged(Pane.Id, Pane) = .empty,
+    next_pane_id: Pane.Id = .zero,
+
     pub fn init(gpa: Allocator, io_server: Io.net.Server) !Server {
         var server: Server = .{ .io_server = io_server };
         try server.clients.ensureTotalCapacity(gpa, MAX_CLIENTS);
         try server.sessions.ensureTotalCapacity(gpa, MAX_SESSIONS);
-        try server.sessions.ensureTotalCapacity(gpa, MAX_PANES);
         try server.windows.ensureUnusedCapacity(gpa, MAX_WINDOWS);
+        try server.panes.ensureUnusedCapacity(gpa, MAX_PANES);
         return server;
     }
 
@@ -138,9 +147,6 @@ const Server = struct {
     }
 
     pub fn run(self: *Server, io: Io, gpa: std.mem.Allocator) !void {
-        const child = try Child.spawn(io, gpa, &.{"bash"});
-        _ = child;
-
         var event_queue_buf: [MAX_EVENT_QUEUE_COUNT]Event = undefined;
         var event_queue: Io.Queue(Event) = .init(&event_queue_buf);
 
@@ -165,6 +171,7 @@ const Server = struct {
         }
     }
 
+    /// Accept client and launch read/write loop accepting messages
     fn acceptClient(
         self: *Server,
         io: Io,
@@ -319,5 +326,10 @@ pub const Child = struct {
                 return Child{ .pid = pid, .pty = pty };
             },
         }
+    }
+
+    pub fn kill(self: Child, io: Io) void {
+        std.posix.kill(self.pid, .KILL) catch {};
+        self.pty.close(io);
     }
 };
