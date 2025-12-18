@@ -34,15 +34,16 @@ pub fn run(io: Io, gpa: Allocator, sock_path: []const u8) !void {
     var stdin_r = Io.File.stdout().reader(io, &stdin_buf);
     const stdin: *Io.Reader = &stdin_r.interface;
 
-    const stream = try connectToServer(io, sock_path);
+    const stream = try connectToServer(io, sock_path, 3);
 
     var stream_write_buf: [8192]u8 = undefined;
     var stream_w = stream.writer(io, &stream_write_buf);
     const server_out: *Io.Writer = &stream_w.interface;
 
     var stream_read_buf: [8192]u8 = undefined;
-    const stream_r = stream.reader(io, &stream_read_buf);
-    _ = stream_r;
+    var stream_r = stream.reader(io, &stream_read_buf);
+    const server_in: *Io.Reader = &stream_r.interface;
+    _ = server_in;
 
     var event_queue_buf: [1024]Event = undefined;
     var event_queue: Io.Queue(Event) = .init(&event_queue_buf);
@@ -62,12 +63,11 @@ pub fn run(io: Io, gpa: Allocator, sock_path: []const u8) !void {
     } else |_| {}
 }
 
-fn connectToServer(io: Io, sock_path: []const u8) !Io.net.Stream {
+fn connectToServer(io: Io, sock_path: []const u8, max_retries: usize) !Io.net.Stream {
     std.debug.print("client: connecting to server\n", .{});
 
     var addr = try Io.net.UnixAddress.init(sock_path);
     const stream = get_steam: {
-        const max_retries = 3;
         var retries: usize = 0;
 
         var last_err: anyerror = error.Unknown;
