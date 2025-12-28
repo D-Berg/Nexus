@@ -25,8 +25,7 @@ pub fn run(io: Io, gpa: Allocator, sock_path: []const u8) !void {
     try std.posix.dup2(log_file.handle, std.posix.STDERR_FILENO);
 
     var stdout_buf: [8192]u8 = undefined;
-    // TODO: Wait for std-io fs to land
-    var stdout_w = std.fs.File.stdout().writer(&stdout_buf);
+    var stdout_w = Io.File.stdout().writer(io, &stdout_buf);
     const stdout: *Io.Writer = &stdout_w.interface;
     _ = stdout;
 

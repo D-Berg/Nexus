@@ -26,7 +26,7 @@ pub fn main() !void {
         assert(check == .ok);
     };
 
-    var threaded: Io.Threaded = .init(gpa);
+    var threaded: Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
 
     const io = threaded.io();
@@ -39,7 +39,7 @@ pub fn main() !void {
 
     const cmd = cli.parse(args, &diag) catch |err| {
         var stderr_buf: [1024]u8 = undefined;
-        var stderr_w = std.fs.File.stderr().writer(&stderr_buf);
+        var stderr_w = Io.File.stderr().writer(io, &stderr_buf);
         const stderr: *Io.Writer = &stderr_w.interface;
 
         if (diag.err_messages.items.len > 0) {
@@ -53,7 +53,7 @@ pub fn main() !void {
     switch (cmd) {
         .version => |version| {
             var stdout_buf: [64]u8 = undefined;
-            var stdout_w = std.fs.File.stdout().writer(&stdout_buf);
+            var stdout_w = Io.File.stdout().writer(io, &stdout_buf);
             const stdout: *Io.Writer = &stdout_w.interface;
 
             try stdout.print("{s}\n", .{version});
@@ -63,7 +63,7 @@ pub fn main() !void {
             const uid = std.posix.getuid();
             var sock_path_buf: [std.posix.PATH_MAX]u8 = undefined;
             const sock_path = try std.fmt.bufPrint(&sock_path_buf, "/tmp/nxs-{d}/default", .{uid});
-            try Io.Dir.cwd().makePath(io, sock_path[0..std.mem.findScalarLast(u8, sock_path, '/').?]);
+            try Io.Dir.cwd().createDirPath(io, sock_path[0..std.mem.findScalarLast(u8, sock_path, '/').?]);
 
             Io.Dir.cwd().access(io, sock_path, .{
                 .execute = false,

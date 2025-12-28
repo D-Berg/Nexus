@@ -12,7 +12,7 @@
             .hash = "N-V-__8AAKEzFAAA695b9LXBhUSVK5MAV_VKSm1mEj3Acbze",
         },
     },
-    .minimum_zig_version = "0.16.0-dev.1484+d0ba6642b",
+    .minimum_zig_version = "0.16.0-dev.1854+e55e6b552",
     .paths = .{""},
     .fingerprint = 0x2d7eaddd0d9bcc20,
 }
