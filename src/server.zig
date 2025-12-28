@@ -30,7 +30,7 @@ pub fn main() !void {
         assert(check == .ok);
     };
 
-    var threaded: Io.Threaded = .init(gpa);
+    var threaded: Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
 
     const io = threaded.io();
@@ -161,7 +161,7 @@ const Server = struct {
     }
 
     fn acceptLoop(self: *Server, io: Io, event_queue: EventQueue) !void {
-        while (!io.cancelRequested()) {
+        while (true) {
             const stream = try self.io_server.accept(io);
             errdefer stream.close(io);
 
@@ -256,7 +256,7 @@ fn readMessageLoop(
     var buf: [4096]u8 = undefined;
     var data = [1][]u8{buf[0..]};
 
-    while (!io.cancelRequested()) {
+    while (true) {
         const n = in.readVec(&data) catch {
             event_queue.putOne(io, .{ .client_closed = client_id }) catch {};
             return;
@@ -267,6 +267,7 @@ fn readMessageLoop(
     }
 }
 
+// TODO: update with regards to io
 pub const Child = struct {
     pid: std.posix.pid_t,
     pty: Pty,

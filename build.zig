@@ -13,31 +13,10 @@ pub fn build(b: *std.Build) void {
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "version", version);
 
-    const lua_dep = b.dependency("lua", .{});
-    const lua_lib = b.addLibrary(.{
-        .name = "lua",
-        .root_module = b.createModule(.{
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-            .strip = strip,
-        }),
-        .linkage = .static,
-    });
-
-    lua_lib.root_module.addCSourceFiles(.{
-        .root = lua_dep.path("src"),
-        .files = lua_src_files,
-    });
-    lua_lib.addIncludePath(lua_dep.path("src"));
-    lua_lib.root_module.addIncludePath(lua_dep.path("src/"));
-
-    const translate_lua = b.addTranslateC(.{
-        .root_source_file = b.path("include/translate_lua.h"),
+    const zlua_dep = b.dependency("zlua", .{
         .target = target,
         .optimize = optimize,
     });
-    translate_lua.addIncludePath(lua_dep.path("src"));
 
     const exe = b.addExecutable(.{
         .name = "nxs",
@@ -49,8 +28,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     exe.root_module.addOptions("build_options", build_options);
-    exe.root_module.linkLibrary(lua_lib);
-    exe.root_module.addImport("clua", translate_lua.createModule());
+    exe.root_module.addImport("zlua", zlua_dep.module("zlua"));
 
     b.installArtifact(exe);
 
@@ -133,38 +111,3 @@ fn getVersion(b: *std.Build) ![]const u8 {
         },
     }
 }
-
-const lua_src_files = &.{
-    "lapi.c",
-    "lcode.c",
-    "lctype.c",
-    "ldebug.c",
-    "ldo.c",
-    "ldump.c",
-    "lfunc.c",
-    "lgc.c",
-    "llex.c",
-    "lmem.c",
-    "lobject.c",
-    "lopcodes.c",
-    "lparser.c",
-    "lstate.c",
-    "lstring.c",
-    "ltable.c",
-    "ltm.c",
-    "lundump.c",
-    "lvm.c",
-    "lzio.c",
-    "lauxlib.c",
-    "lbaselib.c",
-    "lcorolib.c",
-    "ldblib.c",
-    "liolib.c",
-    "lmathlib.c",
-    "loadlib.c",
-    "loslib.c",
-    "lstrlib.c",
-    "ltablib.c",
-    "lutf8lib.c",
-    "linit.c",
-};
