@@ -267,6 +267,7 @@ fn readMessageLoop(
     }
 }
 
+// TODO: update with regards to io
 pub const Child = struct {
     pid: std.posix.pid_t,
     pty: Pty,
